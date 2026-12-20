@@ -53,6 +53,9 @@ export global Tr {
         pass-through ? @tr("Clicks now pass through this window.") : @tr("Clicks reach this window again.")
     }
     public pure function autostart-failed() -> string { @tr("Couldn't change the startup setting.") }
+    public pure function hide-tray-hint(keys: string) -> string {
+        @tr("Tray icon hidden. Use {} or launch PinIt again to open it.", keys)
+    }
 
     // Why pinning failed.
     public pure function no-window() -> string { @tr("No window to pin. Click a window first.") }

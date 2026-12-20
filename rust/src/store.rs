@@ -115,6 +115,8 @@ pub struct Settings {
     pub show_notifications: bool,
     pub has_seen_tray_notice: bool,
     pub start_with_windows: bool,
+    #[serde(default)]
+    pub hide_tray_icon: bool,
     #[serde(default = "yes")]
     pub border_flash: bool,
     #[serde(default)]
@@ -145,6 +147,7 @@ impl Default for Settings {
             show_notifications: false,
             has_seen_tray_notice: false,
             start_with_windows: false,
+            hide_tray_icon: false,
             border_flash: true,
             persistent_border: false,
             border_color: default_border_color(),
@@ -282,6 +285,7 @@ mod tests {
     #[test]
     fn border_settings_defaults_and_validation() {
         let state: State = serde_json::from_str(r#"{"settings":{"enable_sound":false}}"#).unwrap();
+        assert!(!state.settings.hide_tray_icon);
         assert!(state.settings.border_flash);
         assert!(!state.settings.persistent_border);
         assert_eq!(state.settings.border_color, DEFAULT_BORDER_COLOR);

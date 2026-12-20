@@ -280,3 +280,9 @@ msgstr ""
 
 msgid "Thickness"
 msgstr ""
+
+msgid "Hide tray icon"
+msgstr ""
+
+msgid "Tray icon hidden. Use {} or launch PinIt again to open it."
+msgstr ""

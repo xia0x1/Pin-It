@@ -133,6 +133,7 @@ fn main() {
         ui.set_sound(a.state.settings.enable_sound);
         ui.set_notifications(a.state.settings.show_notifications);
         ui.set_autostart(autostart::is_enabled());
+        ui.set_hide_tray(a.state.settings.hide_tray_icon);
         a.sync_border_ui();
     }
 
@@ -140,7 +141,7 @@ fn main() {
         let app = app.clone();
         host::create(move |event| on_host_event(&app, event));
     }
-    host::add_tray("PinIt");
+    host::add_tray("PinIt", !app.borrow().state.settings.hide_tray_icon);
 
     let shortcuts = app.borrow().state.settings.shortcuts.clone();
     let failed = apply_shortcuts(&shortcuts);
@@ -168,7 +169,7 @@ fn main() {
             let mut a = app.borrow_mut();
             a.visible = false;
             flash::hide();
-            if !a.state.settings.has_seen_tray_notice {
+            if !a.state.settings.has_seen_tray_notice && !a.state.settings.hide_tray_icon {
                 a.state.settings.has_seen_tray_notice = true;
                 a.save_now();
                 let (title, body) = a.tr(|t| (t.invoke_still_running_title(), t.invoke_still_running_body()));
@@ -269,6 +270,15 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
         match name.as_str() {
             "sound" => app.state.settings.enable_sound = on,
             "notifications" => app.state.settings.show_notifications = on,
+            "hide_tray" => {
+                app.state.settings.hide_tray_icon = on;
+                host::set_tray_visible(!on);
+                if on {
+                    let keys = shortcuts::display_tokens(&app.state.settings.shortcuts.toggle_window).join("+");
+                    let text = app.tr(|t| t.invoke_hide_tray_hint(keys.as_str().into()));
+                    app.toast(&text);
+                }
+            }
             "border_flash" => app.state.settings.border_flash = on,
             "persistent_border" => {
                 app.state.settings.persistent_border = on;
@@ -356,6 +366,9 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
 
     let a = app.clone();
     ui.on_restore_default_shortcuts(move || a.borrow_mut().fill_shortcut_editor(&store::Shortcuts::default()));
+
+    let a = app.clone();
+    ui.on_quit_app(move || a.borrow_mut().quit_app());
 
     ui.on_open_url(|url| host::open_url(&url));
 
@@ -485,15 +498,7 @@ fn tray_menu(app: &Shared, x: i32, y: i32) {
             a.open_picker();
         }
         MENU_UNPIN_ALL => a.unpin_all(),
-        MENU_QUIT => {
-            logfile::info!("Restored and cleared {} pinned window(s) on manual quit", a.pins.pinned().len());
-            a.pins.release_all();
-            a.save_now();
-            host::watch_border_windows(false);
-            host::remove_tray();
-            flash::clear_all();
-            let _ = slint::quit_event_loop();
-        }
+        MENU_QUIT => a.quit_app(),
         id if id >= MENU_PINNED => {
             if let Some(&hwnd) = pinned.get((id - MENU_PINNED) as usize) {
                 a.toggle(hwnd, true);
@@ -719,6 +724,16 @@ impl App {
         self.pins_changed();
         let text = self.tr(|t| t.invoke_unpinned_count(n as i32));
         self.toast(&text);
+    }
+
+    fn quit_app(&mut self) {
+        logfile::info!("Restored and cleared {} pinned window(s) on manual quit", self.pins.pinned().len());
+        self.pins.release_all();
+        self.save_now();
+        host::watch_border_windows(false);
+        host::remove_tray();
+        flash::clear_all();
+        let _ = slint::quit_event_loop();
     }
 
     fn reenforce(&mut self) {

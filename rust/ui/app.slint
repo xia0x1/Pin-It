@@ -310,7 +310,7 @@ export component AppWindow inherits Window {
     preferred-width: 340px;
     min-width: 340px;
     max-width: 340px;
-    preferred-height: 350px;
+    preferred-height: 380px;
     min-height: 260px;
 
     // State from Rust
@@ -319,6 +319,7 @@ export component AppWindow inherits Window {
     in-out property <bool> sound;
     in-out property <bool> notifications;
     in-out property <bool> autostart;
+    in-out property <bool> hide-tray;
     in-out property <bool> border-flash: true;
     in-out property <bool> persistent-border: false;
     in property <color> outline-color: #c49464;
@@ -367,6 +368,7 @@ export component AppWindow inherits Window {
     callback shortcut-key(int, int);
     callback save-shortcuts();
     callback restore-default-shortcuts();
+    callback quit-app();
     callback open-url(string);
 
     public function focus-search() {
@@ -520,38 +522,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Toast
-    toast := Rectangle {
-        property <bool> show: root.toast-visible && root.toast-text != "";
-        x: (parent.width - self.width) / 2;
-        y: show ? parent.height - self.height - 40px : parent.height - self.height - 28px;
-        opacity: show ? 1 : 0;
-        visible: self.opacity > 0.01;
-        animate y, opacity { duration: Theme.medium; easing: ease-out; }
-        width: min(parent.width - 32px, toast-label.preferred-width + 22px);
-        height: toast-label.preferred-height + 12px;
-        border-radius: 8px;
-        background: Theme.toast-bg;
-        drop-shadow-blur: 12px;
-        drop-shadow-offset-y: 3px;
-        drop-shadow-color: #00000040;
-        toast-label := Text {
-            width: parent.width - 22px;
-            text: root.toast-text;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            font-size: Theme.small;
-            font-weight: 500;
-            color: Theme.toast-text;
-            accessible-role: text;
-        }
-        Timer {
-            interval: 3200ms;
-            running: toast.show;
-            triggered => { root.toast-visible = false; }
-        }
-    }
-
     // Window picker
     Sheet {
         open: root.picker-open;
@@ -694,7 +664,7 @@ export component AppWindow inherits Window {
     Sheet {
         open: root.settings-open;
         title: @tr("Settings");
-        sheet-height: 334px;
+        sheet-height: 364px;
         close => {
             root.outline-color-committed(root.outline-color-hex);
             root.settings-open = false;
@@ -723,6 +693,11 @@ export component AppWindow inherits Window {
                         text: @tr("Start PinIt with Windows");
                         checked <=> root.autostart;
                         toggled(on) => { root.setting-changed("autostart", on); }
+                    }
+                    CheckBox {
+                        text: @tr("Hide tray icon");
+                        checked <=> root.hide-tray;
+                        toggled(on) => { root.setting-changed("hide_tray", on); }
                     }
                 }
 
@@ -831,9 +806,15 @@ export component AppWindow inherits Window {
         }
 
         HorizontalLayout {
-            Rectangle { layout-order: Locale.rtl ? 1 : 0; horizontal-stretch: 1; }
             Button {
-                layout-order: Locale.rtl ? 0 : 1;
+                layout-order: Locale.rtl ? 2 : 0;
+                kind: danger-ghost;
+                text: @tr("Quit PinIt");
+                clicked => { root.quit-app(); }
+            }
+            Rectangle { layout-order: Locale.rtl ? 1 : 1; horizontal-stretch: 1; }
+            Button {
+                layout-order: Locale.rtl ? 0 : 2;
                 kind: ghost;
                 icon: Icons.info;
                 text: @tr("About PinIt");
@@ -901,6 +882,38 @@ export component AppWindow inherits Window {
                 width: 130px;
                 height: 64px;
             }
+        }
+    }
+
+    // Toast (placed after sheets so feedback from Settings stays visible).
+    toast := Rectangle {
+        property <bool> show: root.toast-visible && root.toast-text != "";
+        x: (parent.width - self.width) / 2;
+        y: show ? parent.height - self.height - 40px : parent.height - self.height - 28px;
+        opacity: show ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate y, opacity { duration: Theme.medium; easing: ease-out; }
+        width: min(parent.width - 32px, toast-label.preferred-width + 22px);
+        height: toast-label.preferred-height + 12px;
+        border-radius: 8px;
+        background: Theme.toast-bg;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #00000040;
+        toast-label := Text {
+            width: parent.width - 22px;
+            text: root.toast-text;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            font-size: Theme.small;
+            font-weight: 500;
+            color: Theme.toast-text;
+            accessible-role: text;
+        }
+        Timer {
+            interval: 3200ms;
+            running: toast.show;
+            triggered => { root.toast-visible = false; }
         }
     }
 }

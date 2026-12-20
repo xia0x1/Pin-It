@@ -289,3 +289,11 @@ msgstr "颜色"
 #: ui/app.slint
 msgid "Thickness"
 msgstr "粗细"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "隐藏托盘图标"
+
+#: ui/strings.slint
+msgid "Tray icon hidden. Use {} or launch PinIt again to open it."
+msgstr "托盘图标已隐藏，可按 {} 或重新运行 PinIt 打开窗口。"

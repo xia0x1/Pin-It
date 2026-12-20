@@ -60,6 +60,7 @@ thread_local! {
 struct TrayState {
     icon: HICON,
     tip: String,
+    visible: bool,
 }
 
 /// Deliver an event. Most go through the event loop so the app is never
@@ -340,22 +341,47 @@ fn tray_data() -> NOTIFYICONDATAW {
     }
 }
 
-pub fn add_tray(tip: &str) {
+pub fn add_tray(tip: &str, visible: bool) {
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let size = GetSystemMetrics(SM_CXSMICON);
         let icon = LoadImageW(Some(instance.into()), PCWSTR(1 as _), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
             .map(|h| HICON(h.0))
             .unwrap_or_default();
-        TRAY.with(|t| *t.borrow_mut() = Some(TrayState { icon, tip: tip.to_string() }));
+        TRAY.with(|t| *t.borrow_mut() = Some(TrayState { icon, tip: tip.to_string(), visible }));
     }
-    readd_tray();
+    if visible {
+        readd_tray();
+    }
+}
+
+pub fn set_tray_visible(visible: bool) {
+    let changed = TRAY.with(|t| {
+        let mut t = t.borrow_mut();
+        let Some(state) = t.as_mut() else { return false };
+        if state.visible == visible {
+            return false;
+        }
+        state.visible = visible;
+        true
+    });
+    if !changed {
+        return;
+    }
+    if visible {
+        readd_tray();
+    } else {
+        remove_tray();
+    }
 }
 
 fn readd_tray() {
     TRAY.with(|t| {
         let t = t.borrow();
         let Some(state) = t.as_ref() else { return };
+        if !state.visible {
+            return;
+        }
         let mut data = tray_data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = WM_TRAY;
@@ -370,11 +396,15 @@ fn readd_tray() {
 }
 
 pub fn set_tray_tip(tip: &str) {
-    TRAY.with(|t| {
-        if let Some(state) = t.borrow_mut().as_mut() {
-            state.tip = tip.to_string();
-        }
+    let visible = TRAY.with(|t| {
+        let mut t = t.borrow_mut();
+        let Some(state) = t.as_mut() else { return false };
+        state.tip = tip.to_string();
+        state.visible
     });
+    if !visible {
+        return;
+    }
     let mut data = tray_data();
     data.uFlags = NIF_TIP | NIF_SHOWTIP;
     copy_wide(&mut data.szTip, tip);
@@ -385,14 +415,16 @@ pub fn set_tray_tip(tip: &str) {
 
 /// A notification from the tray icon. Windows 10/11 shows it as a toast.
 pub fn notify(title: &str, message: &str) {
+    let icon = TRAY.with(|t| {
+        let t = t.borrow();
+        let state = t.as_ref()?;
+        state.visible.then_some(state.icon)
+    });
+    let Some(icon) = icon else { return };
     let mut data = tray_data();
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = NIIF_USER | NIIF_NOSOUND;
-    TRAY.with(|t| {
-        if let Some(state) = t.borrow().as_ref() {
-            data.hBalloonIcon = state.icon;
-        }
-    });
+    data.hBalloonIcon = icon;
     copy_wide(&mut data.szInfoTitle, title);
     copy_wide(&mut data.szInfo, message);
     unsafe {
