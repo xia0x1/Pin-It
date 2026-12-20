@@ -133,6 +133,7 @@ fn main() {
         ui.set_sound(a.state.settings.enable_sound);
         ui.set_notifications(a.state.settings.show_notifications);
         ui.set_autostart(autostart::is_enabled());
+        a.sync_border_ui();
     }
 
     {
@@ -254,7 +255,7 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
     ui.on_row_hovered(move |i, hovered| {
         let app = a.borrow();
         match (hovered, app.rows.get(i as usize)) {
-            (true, Some(RowKey::Live(hwnd))) => flash::show(*hwnd, flash::Kind::Hover),
+            (true, Some(RowKey::Live(hwnd))) => flash::show(*hwnd, flash::Kind::Hover, app.border_style()),
             _ => flash::hide(),
         }
     });
@@ -268,6 +269,11 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
         match name.as_str() {
             "sound" => app.state.settings.enable_sound = on,
             "notifications" => app.state.settings.show_notifications = on,
+            "border_flash" => app.state.settings.border_flash = on,
+            "persistent_border" => {
+                app.state.settings.persistent_border = on;
+                app.sync_borders();
+            }
             "autostart" => {
                 if !autostart::set_enabled(on) {
                     let text = app.tr(|t| t.invoke_autostart_failed());
@@ -280,6 +286,43 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
             _ => {}
         }
         app.save_now();
+    });
+
+    let a = app.clone();
+    ui.on_outline_color_picked(move |hex| {
+        let mut app = a.borrow_mut();
+        app.apply_border_color(&hex, true, true);
+    });
+
+    let a = app.clone();
+    ui.on_outline_color_edited(move |hex| {
+        let mut app = a.borrow_mut();
+        if store::parse_hex_color(&hex).is_some() {
+            app.apply_border_color(&hex, false, false);
+        }
+    });
+
+    let a = app.clone();
+    ui.on_outline_color_committed(move |hex| {
+        let mut app = a.borrow_mut();
+        if store::parse_hex_color(&hex).is_some() {
+            app.apply_border_color(&hex, true, true);
+        } else {
+            // Restore the last valid hex string when closing or confirming invalid input.
+            app.sync_border_ui();
+        }
+    });
+
+    let a = app.clone();
+    ui.on_outline_width_changed(move |width| {
+        let mut app = a.borrow_mut();
+        let clamped = store::clamp_border_width(width);
+        app.state.settings.border_width = clamped;
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_outline_width(clamped);
+        }
+        app.sync_borders();
+        app.save_soon();
     });
 
     let a = app.clone();
@@ -363,6 +406,10 @@ fn on_host_event(app: &Shared, event: host::Event) {
         TrayMenu { x, y } => tray_menu(app, x, y),
         ShowRequested => app.borrow_mut().show_window(),
         ForegroundChanged => app.borrow_mut().reenforce(),
+        BordersNeedSync => {
+            host::clear_border_sync_queued();
+            app.borrow().sync_borders();
+        }
         // Session-end messages are delivered at once, and Windows can deliver
         // them while PinIt is itself waiting on another app's window (a
         // SetWindowPos or WM_GETICON call pumps sent messages). The app is
@@ -386,7 +433,9 @@ fn on_host_event(app: &Shared, event: host::Event) {
             logfile::info!("Session ending: restored {} window(s), keeping pins for next login", a.pins.pinned().len());
             a.pins.release_all();
             a.save_now();
+            host::watch_border_windows(false);
             host::remove_tray();
+            flash::clear_all();
         }
     }
 }
@@ -440,8 +489,9 @@ fn tray_menu(app: &Shared, x: i32, y: i32) {
             logfile::info!("Restored and cleared {} pinned window(s) on manual quit", a.pins.pinned().len());
             a.pins.release_all();
             a.save_now();
+            host::watch_border_windows(false);
             host::remove_tray();
-            flash::hide();
+            flash::clear_all();
             let _ = slint::quit_event_loop();
         }
         id if id >= MENU_PINNED => {
@@ -577,13 +627,64 @@ impl App {
         }
     }
 
+    fn border_style(&self) -> flash::Style {
+        flash::Style {
+            color: self.state.settings.border_rgb(),
+            width: self.state.settings.clamped_border_width(),
+        }
+    }
+
+    fn sync_borders(&self) {
+        let targets: Vec<Hwnd> = self.pins.pinned().iter().map(|p| p.hwnd).collect();
+        let enabled = self.state.settings.persistent_border;
+        flash::sync_persistent(&targets, enabled, self.border_style());
+        host::watch_border_windows(enabled && !targets.is_empty());
+    }
+
+    fn sync_border_ui(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = &self.state.settings;
+        let hex = store::normalize_border_color(&s.border_color);
+        let [r, g, b] = s.border_rgb();
+        ui.set_border_flash(s.border_flash);
+        ui.set_persistent_border(s.persistent_border);
+        ui.set_outline_color(slint::Color::from_rgb_u8(r, g, b));
+        ui.set_outline_color_value(hex.as_str().into());
+        ui.set_outline_color_hex(hex.into());
+        ui.set_outline_width(s.clamped_border_width());
+    }
+
+    fn apply_border_color(&mut self, raw: &str, update_text: bool, save_immediately: bool) {
+        let Some(rgb) = store::parse_hex_color(raw) else { return };
+        let hex = store::format_hex_color(rgb);
+        self.state.settings.border_color = hex.clone();
+        if let Some(ui) = self.ui() {
+            ui.set_outline_color(slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]));
+            ui.set_outline_color_value(hex.as_str().into());
+            if update_text {
+                ui.set_outline_color_hex(hex.into());
+            }
+        }
+        self.sync_borders();
+        if save_immediately {
+            self.save_now();
+        } else {
+            self.save_soon();
+        }
+    }
+
     /// Pin or unpin `hwnd`. `from_hotkey`: the user is looking at that window,
     /// not at PinIt.
     fn toggle(&mut self, hwnd: Hwnd, from_hotkey: bool) {
         let title = win::window_title(hwnd);
         match self.pins.toggle(hwnd) {
             Ok(pinned) => {
-                flash::show(hwnd, if pinned { flash::Kind::Pinned } else { flash::Kind::Unpinned });
+                let style = self.border_style();
+                let show_flash = if pinned {
+                    !self.state.settings.persistent_border && self.state.settings.border_flash
+                } else {
+                    self.state.settings.border_flash
+                };
                 if pinned && self.state.settings.enable_sound {
                     win::play_pin_sound();
                 }
@@ -599,6 +700,9 @@ impl App {
                 }
                 self.save_now();
                 self.pins_changed();
+                if show_flash {
+                    flash::show(hwnd, if pinned { flash::Kind::Pinned } else { flash::Kind::Unpinned }, style);
+                }
             }
             Err(e) => {
                 let text = self.error_text(&e);
@@ -608,7 +712,8 @@ impl App {
     }
 
     fn unpin_all(&mut self) {
-        flash::hide();
+        flash::clear_all();
+        host::watch_border_windows(false);
         let n = self.pins.unpin_all();
         self.save_now();
         self.pins_changed();
@@ -618,15 +723,21 @@ impl App {
 
     fn reenforce(&mut self) {
         let r = self.pins.reenforce();
-        for &hwnd in &r.restored {
-            flash::show(hwnd, flash::Kind::Pinned);
-        }
         if r.list_changed {
             self.save_now();
             self.pins_changed();
-        } else if r.titles_changed {
-            self.save_soon();
-            self.update_rows_in_place();
+        } else {
+            self.sync_borders();
+            if r.titles_changed {
+                self.save_soon();
+                self.update_rows_in_place();
+            }
+        }
+        if !self.state.settings.persistent_border && self.state.settings.border_flash {
+            let style = self.border_style();
+            for &hwnd in &r.restored {
+                flash::show(hwnd, flash::Kind::Pinned, style);
+            }
         }
     }
 
@@ -679,6 +790,7 @@ impl App {
         } else if !active {
             self.reenforce_timer.stop();
         }
+        self.sync_borders();
         self.refresh_status();
     }
 

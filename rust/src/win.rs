@@ -89,6 +89,42 @@ pub fn is_valid_window(hwnd: Hwnd) -> bool {
     hwnd != 0 && unsafe { IsWindow(Some(h(hwnd))).as_bool() }
 }
 
+pub fn is_visible(hwnd: Hwnd) -> bool {
+    hwnd != 0 && unsafe { IsWindowVisible(h(hwnd)).as_bool() }
+}
+
+pub fn is_minimized(hwnd: Hwnd) -> bool {
+    hwnd != 0 && unsafe { IsIconic(h(hwnd)).as_bool() }
+}
+
+pub fn is_maximized(hwnd: Hwnd) -> bool {
+    hwnd != 0 && unsafe { IsZoomed(h(hwnd)).as_bool() }
+}
+
+pub fn is_cloaked(hwnd: Hwnd) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let mut cloaked = 0u32;
+    let res = unsafe {
+        DwmGetWindowAttribute(
+            h(hwnd),
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut _,
+            size_of::<u32>() as u32,
+        )
+    };
+    res.is_ok() && cloaked != 0
+}
+
+/// The window directly above `hwnd` in Z-order, or 0 if `hwnd` is topmost.
+pub fn window_above(hwnd: Hwnd) -> Hwnd {
+    if hwnd == 0 {
+        return 0;
+    }
+    unsafe { GetWindow(h(hwnd), GW_HWNDPREV).map(|w| w.0 as Hwnd).unwrap_or(0) }
+}
+
 fn ex_style(hwnd: Hwnd) -> u32 {
     unsafe { GetWindowLongW(h(hwnd), GWL_EXSTYLE) as u32 }
 }

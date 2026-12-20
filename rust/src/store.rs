@@ -9,11 +9,47 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub const DEFAULT_BORDER_COLOR: &str = "#c49464";
+pub const DEFAULT_BORDER_WIDTH: i32 = 4;
+pub const MIN_BORDER_WIDTH: i32 = 1;
+pub const MAX_BORDER_WIDTH: i32 = 12;
+
 fn yes() -> bool {
     true
 }
 fn opaque() -> i32 {
     255
+}
+fn default_border_color() -> String {
+    DEFAULT_BORDER_COLOR.into()
+}
+fn default_border_width() -> i32 {
+    DEFAULT_BORDER_WIDTH
+}
+
+/// Parse `#RRGGBB` or `RRGGBB` into `[r, g, b]`.
+pub fn parse_hex_color(s: &str) -> Option<[u8; 3]> {
+    let trimmed = s.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+pub fn format_hex_color(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+pub fn normalize_border_color(s: &str) -> String {
+    parse_hex_color(s).map(format_hex_color).unwrap_or_else(default_border_color)
+}
+
+pub fn clamp_border_width(w: i32) -> i32 {
+    w.clamp(MIN_BORDER_WIDTH, MAX_BORDER_WIDTH)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,9 +115,27 @@ pub struct Settings {
     pub show_notifications: bool,
     pub has_seen_tray_notice: bool,
     pub start_with_windows: bool,
+    #[serde(default = "yes")]
+    pub border_flash: bool,
+    #[serde(default)]
+    pub persistent_border: bool,
+    #[serde(default = "default_border_color")]
+    pub border_color: String,
+    #[serde(default = "default_border_width")]
+    pub border_width: i32,
     pub shortcuts: Shortcuts,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Settings {
+    pub fn border_rgb(&self) -> [u8; 3] {
+        parse_hex_color(&self.border_color).unwrap_or([0xc4, 0x94, 0x64])
+    }
+
+    pub fn clamped_border_width(&self) -> i32 {
+        clamp_border_width(self.border_width)
+    }
 }
 
 impl Default for Settings {
@@ -91,6 +145,10 @@ impl Default for Settings {
             show_notifications: false,
             has_seen_tray_notice: false,
             start_with_windows: false,
+            border_flash: true,
+            persistent_border: false,
+            border_color: default_border_color(),
+            border_width: default_border_width(),
             shortcuts: Shortcuts::default(),
             extra: Map::new(),
         }
@@ -219,5 +277,33 @@ mod tests {
         assert!(pin.matches("code.exe", "x"));
         assert!(!pin.matches("code.exe", "y"));
         assert!(!pin.matches("other.exe", "x"));
+    }
+
+    #[test]
+    fn border_settings_defaults_and_validation() {
+        let state: State = serde_json::from_str(r#"{"settings":{"enable_sound":false}}"#).unwrap();
+        assert!(state.settings.border_flash);
+        assert!(!state.settings.persistent_border);
+        assert_eq!(state.settings.border_color, DEFAULT_BORDER_COLOR);
+        assert_eq!(state.settings.border_width, DEFAULT_BORDER_WIDTH);
+
+        assert_eq!(parse_hex_color("#0078D4"), Some([0x00, 0x78, 0xd4]));
+        assert_eq!(parse_hex_color(" ff66aa "), Some([0xff, 0x66, 0xaa]));
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#zzzzzz"), None);
+        assert_eq!(normalize_border_color("0078D4"), "#0078d4");
+        assert_eq!(normalize_border_color("bad"), DEFAULT_BORDER_COLOR);
+        assert_eq!(clamp_border_width(0), MIN_BORDER_WIDTH);
+        assert_eq!(clamp_border_width(99), MAX_BORDER_WIDTH);
+        assert_eq!(clamp_border_width(6), 6);
+
+        let custom: State = serde_json::from_str(
+            r#"{"settings":{"border_flash":false,"persistent_border":true,"border_color":"invalid","border_width":99}}"#,
+        )
+        .unwrap();
+        assert!(!custom.settings.border_flash);
+        assert!(custom.settings.persistent_border);
+        assert_eq!(custom.settings.border_rgb(), [0xc4, 0x94, 0x64]);
+        assert_eq!(custom.settings.clamped_border_width(), MAX_BORDER_WIDTH);
     }
 }

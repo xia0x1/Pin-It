@@ -265,3 +265,18 @@ msgstr ""
 #: ui/strings.slint:69
 msgid "Shortcuts saved."
 msgstr ""
+
+msgid "BORDER"
+msgstr ""
+
+msgid "Flash border when pinning"
+msgstr ""
+
+msgid "Keep border on pinned windows"
+msgstr ""
+
+msgid "Color"
+msgstr ""
+
+msgid "Thickness"
+msgstr ""

@@ -266,6 +266,41 @@ component ModifierChip {
     }
 }
 
+component ColorSwatch {
+    in property <color> swatch;
+    in property <bool> selected;
+    in property <string> label;
+    callback picked();
+
+    width: 22px;
+    height: 22px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.picked(); }
+
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: selected ? 2px : 0px;
+        border-color: Theme.focus;
+
+        Rectangle {
+            width: selected ? 13px : 16px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.swatch;
+            border-width: 1px;
+            border-color: #00000026;
+            animate width { duration: Theme.fast; easing: ease-out; }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "PinIt";
     icon: @image-url("../../resources/icon-128.png");
@@ -284,6 +319,12 @@ export component AppWindow inherits Window {
     in-out property <bool> sound;
     in-out property <bool> notifications;
     in-out property <bool> autostart;
+    in-out property <bool> border-flash: true;
+    in-out property <bool> persistent-border: false;
+    in property <color> outline-color: #c49464;
+    in property <string> outline-color-value: "#c49464";
+    in-out property <string> outline-color-hex: "#c49464";
+    in property <int> outline-width: 4;
     in property <string> version;
     in property <bool> animations <=> Theme.animations;
     out property <bool> dark: Theme.dark;
@@ -317,6 +358,10 @@ export component AppWindow inherits Window {
     callback row-hovered(int, bool);
     callback unpin-all();
     callback setting-changed(string, bool);
+    callback outline-color-picked(string);
+    callback outline-color-edited(string);
+    callback outline-color-committed(string);
+    callback outline-width-changed(int);
     callback open-shortcuts();
     callback shortcut-chip(int, string);
     callback shortcut-key(int, int);
@@ -649,28 +694,142 @@ export component AppWindow inherits Window {
     Sheet {
         open: root.settings-open;
         title: @tr("Settings");
-        sheet-height: 196px;
-        close => { root.settings-open = false; }
+        sheet-height: 334px;
+        close => {
+            root.outline-color-committed(root.outline-color-hex);
+            root.settings-open = false;
+        }
 
-        VerticalLayout {
-            spacing: 0px;
-            CheckBox {
-                text: @tr("Play a sound when pinning");
-                checked <=> root.sound;
-                toggled(on) => { root.setting-changed("sound", on); }
-            }
-            CheckBox {
-                text: @tr("Show a notification when pinning");
-                checked <=> root.notifications;
-                toggled(on) => { root.setting-changed("notifications", on); }
-            }
-            CheckBox {
-                text: @tr("Start PinIt with Windows");
-                checked <=> root.autostart;
-                toggled(on) => { root.setting-changed("autostart", on); }
+        settings-scroll := ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                width: settings-scroll.visible-width - 10px;
+                spacing: 4px;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: 0px;
+                    CheckBox {
+                        text: @tr("Play a sound when pinning");
+                        checked <=> root.sound;
+                        toggled(on) => { root.setting-changed("sound", on); }
+                    }
+                    CheckBox {
+                        text: @tr("Show a notification when pinning");
+                        checked <=> root.notifications;
+                        toggled(on) => { root.setting-changed("notifications", on); }
+                    }
+                    CheckBox {
+                        text: @tr("Start PinIt with Windows");
+                        checked <=> root.autostart;
+                        toggled(on) => { root.setting-changed("autostart", on); }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                SectionTitle {
+                    text: @tr("BORDER");
+                    horizontal-alignment: Locale.start;
+                }
+
+                VerticalLayout {
+                    spacing: 0px;
+                    CheckBox {
+                        text: @tr("Flash border when pinning");
+                        checked <=> root.border-flash;
+                        toggled(on) => { root.setting-changed("border_flash", on); }
+                    }
+                    CheckBox {
+                        text: @tr("Keep border on pinned windows");
+                        checked <=> root.persistent-border;
+                        toggled(on) => { root.setting-changed("persistent_border", on); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        layout-order: Locale.rtl ? 3 : 0;
+                        text: @tr("Color");
+                        vertical-alignment: center;
+                        horizontal-alignment: Locale.start;
+                        horizontal-stretch: 1;
+                        font-size: Theme.small;
+                        color: Theme.text;
+                    }
+                    Rectangle {
+                        layout-order: Locale.rtl ? 2 : 1;
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 18px;
+                        border-radius: 4px;
+                        background: Theme.card;
+                        border-width: min(root.outline-width, 6) * 1px;
+                        border-color: root.outline-color;
+                    }
+                    LineEdit {
+                        layout-order: Locale.rtl ? 1 : 2;
+                        width: 82px;
+                        height: 26px;
+                        font-size: Theme.small;
+                        placeholder-text: "#c49464";
+                        text <=> root.outline-color-hex;
+                        edited(t) => { root.outline-color-edited(t); }
+                        accepted(t) => { root.outline-color-committed(t); }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    ColorSwatch { swatch: #c49464; selected: root.outline-color-value == "#c49464"; label: "#c49464"; picked => { root.outline-color-picked("#c49464"); } }
+                    ColorSwatch { swatch: #0078d4; selected: root.outline-color-value == "#0078d4"; label: "#0078d4"; picked => { root.outline-color-picked("#0078d4"); } }
+                    ColorSwatch { swatch: #0ea5e9; selected: root.outline-color-value == "#0ea5e9"; label: "#0ea5e9"; picked => { root.outline-color-picked("#0ea5e9"); } }
+                    ColorSwatch { swatch: #22c55e; selected: root.outline-color-value == "#22c55e"; label: "#22c55e"; picked => { root.outline-color-picked("#22c55e"); } }
+                    ColorSwatch { swatch: #eab308; selected: root.outline-color-value == "#eab308"; label: "#eab308"; picked => { root.outline-color-picked("#eab308"); } }
+                    ColorSwatch { swatch: #f97316; selected: root.outline-color-value == "#f97316"; label: "#f97316"; picked => { root.outline-color-picked("#f97316"); } }
+                    ColorSwatch { swatch: #ef4444; selected: root.outline-color-value == "#ef4444"; label: "#ef4444"; picked => { root.outline-color-picked("#ef4444"); } }
+                    ColorSwatch { swatch: #a855f7; selected: root.outline-color-value == "#a855f7"; label: "#a855f7"; picked => { root.outline-color-picked("#a855f7"); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        layout-order: Locale.rtl ? 2 : 0;
+                        text: @tr("Thickness");
+                        vertical-alignment: center;
+                        horizontal-alignment: Locale.start;
+                        font-size: Theme.small;
+                        color: Theme.text;
+                    }
+                    Slider {
+                        layout-order: Locale.rtl ? 1 : 1;
+                        y: (parent.height - self.height) / 2;
+                        horizontal-stretch: 1;
+                        minimum: 1;
+                        maximum: 12;
+                        step: 1;
+                        unit: "px";
+                        value: root.outline-width;
+                        label: @tr("Thickness");
+                        changed(v) => { root.outline-width-changed(v); }
+                    }
+                    Text {
+                        layout-order: Locale.rtl ? 0 : 2;
+                        text: root.outline-width + "px";
+                        width: 30px;
+                        vertical-alignment: center;
+                        horizontal-alignment: Locale.rtl ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+                        font-size: Theme.tiny;
+                        color: Theme.text-muted;
+                    }
+                }
             }
         }
-        Rectangle { vertical-stretch: 1; }
+
         HorizontalLayout {
             Rectangle { layout-order: Locale.rtl ? 1 : 0; horizontal-stretch: 1; }
             Button {
@@ -679,6 +838,7 @@ export component AppWindow inherits Window {
                 icon: Icons.info;
                 text: @tr("About PinIt");
                 clicked => {
+                    root.outline-color-committed(root.outline-color-hex);
                     root.settings-open = false;
                     root.about-open = true;
                 }

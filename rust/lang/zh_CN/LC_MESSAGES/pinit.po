@@ -269,3 +269,23 @@ msgstr "以下快捷键已被其他程序占用：{}。请选择其他按键。"
 #: ui/strings.slint:69
 msgid "Shortcuts saved."
 msgstr "快捷键已保存。"
+
+#: ui/app.slint
+msgid "BORDER"
+msgstr "边框"
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "置顶时闪烁边框"
+
+#: ui/app.slint
+msgid "Keep border on pinned windows"
+msgstr "置顶窗口常驻边框"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "颜色"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "粗细"

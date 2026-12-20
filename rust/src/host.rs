@@ -35,6 +35,7 @@ pub enum Event {
     TrayMenu { x: i32, y: i32 },
     ShowRequested,
     ForegroundChanged,
+    BordersNeedSync,
     SessionEnding,
     SessionEndCancelled,
     SessionEnded,
@@ -52,6 +53,8 @@ thread_local! {
     static TASKBAR_CREATED: RefCell<u32> = const { RefCell::new(0) };
     static TRAY: RefCell<Option<TrayState>> = const { RefCell::new(None) };
     static HOOK: RefCell<Option<HWINEVENTHOOK>> = const { RefCell::new(None) };
+    static BORDER_HOOKS: RefCell<Vec<HWINEVENTHOOK>> = const { RefCell::new(Vec::new()) };
+    static BORDER_SYNC_QUEUED: RefCell<bool> = const { RefCell::new(false) };
 }
 
 struct TrayState {
@@ -225,6 +228,96 @@ pub fn watch_foreground(on: bool) {
             (false, true) => unsafe {
                 let _ = UnhookWinEvent(hook.take().unwrap());
             },
+            _ => {}
+        }
+    });
+}
+
+// WinEvent constants used for persistent border tracking.
+const EV_MINIMIZE_START: u32 = 0x0016; // EVENT_SYSTEM_MINIMIZESTART
+const EV_MINIMIZE_END: u32 = 0x0017; // EVENT_SYSTEM_MINIMIZEEND
+const EV_OBJECT_SHOW: u32 = 0x8002; // EVENT_OBJECT_SHOW
+const EV_OBJECT_HIDE: u32 = 0x8003; // EVENT_OBJECT_HIDE
+const EV_OBJECT_LOCATIONCHANGE: u32 = 0x800B; // EVENT_OBJECT_LOCATIONCHANGE
+const EV_OBJECT_CLOAKED: u32 = 0x8017; // EVENT_OBJECT_CLOAKED
+const EV_OBJECT_UNCLOAKED: u32 = 0x8018; // EVENT_OBJECT_UNCLOAKED
+
+unsafe extern "system" fn on_border_window_event(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _: u32,
+    _: u32,
+) {
+    // Ignore child widgets (carets, scrollbars, etc.) and unpinned windows.
+    if id_object != 0 || id_child != 0 || (hwnd.0 as Hwnd) == 0 {
+        return;
+    }
+    if !crate::flash::is_persistent(hwnd.0 as Hwnd) {
+        return;
+    }
+    let queued = BORDER_SYNC_QUEUED.with(|flag| {
+        if let Ok(mut f) = flag.try_borrow_mut()
+            && !*f
+        {
+            *f = true;
+            return true;
+        }
+        false
+    });
+    if queued {
+        emit(Event::BordersNeedSync, false);
+    }
+}
+
+pub fn clear_border_sync_queued() {
+    BORDER_SYNC_QUEUED.with(|flag| {
+        if let Ok(mut f) = flag.try_borrow_mut() {
+            *f = false;
+        }
+    });
+}
+
+/// Watch move/resize, visibility, minimize, and cloak changes for persistent
+/// borders. Installed only while persistent borders are enabled and active.
+pub fn watch_border_windows(on: bool) {
+    BORDER_HOOKS.with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        match (on, hooks.is_empty()) {
+            (true, true) => {
+                let ranges = [
+                    (EV_OBJECT_LOCATIONCHANGE, EV_OBJECT_LOCATIONCHANGE),
+                    (EV_OBJECT_SHOW, EV_OBJECT_HIDE),
+                    (EV_OBJECT_CLOAKED, EV_OBJECT_UNCLOAKED),
+                    (EV_MINIMIZE_START, EV_MINIMIZE_END),
+                ];
+                for (min, max) in ranges {
+                    let h = unsafe {
+                        SetWinEventHook(
+                            min,
+                            max,
+                            None,
+                            Some(on_border_window_event),
+                            0,
+                            0,
+                            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                        )
+                    };
+                    if !h.is_invalid() {
+                        hooks.push(h);
+                    }
+                }
+            }
+            (false, false) => {
+                for h in hooks.drain(..) {
+                    unsafe {
+                        let _ = UnhookWinEvent(h);
+                    }
+                }
+                clear_border_sync_queued();
+            }
             _ => {}
         }
     });
