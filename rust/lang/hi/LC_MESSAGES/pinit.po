@@ -377,3 +377,19 @@ msgstr "ये कुंजियाँ पहले से “{}” के ल�
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "{} को कोई दूसरा ऐप पहले से इस्तेमाल कर रहा है। दूसरी कुंजियाँ चुनें।"
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "पिन करते समय बॉर्डर फ़्लैश करें"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "रंग"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "मोटाई"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "ट्रे आइकन छिपाएँ"

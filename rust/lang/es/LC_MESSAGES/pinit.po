@@ -377,3 +377,19 @@ msgstr "Estas teclas ya se usan para “{}”."
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "Otra aplicación ya usa {}. Elige otras teclas."
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "Destellar el borde al fijar"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "Color"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "Grosor"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "Ocultar icono de la bandeja"

@@ -380,3 +380,19 @@ msgstr "Эти клавиши уже заняты действием «{}»."
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "{} уже использует другое приложение. Выберите другие клавиши."
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "Мигать рамкой при закреплении"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "Цвет"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "Толщина"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "Скрыть значок в трее"

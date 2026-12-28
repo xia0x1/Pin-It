@@ -377,3 +377,19 @@ msgstr "Ces touches servent déjà à « {} »."
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "Une autre application utilise déjà {}. Choisissez d’autres touches."
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "Faire clignoter la bordure à l’épinglage"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "Couleur"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "Épaisseur"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "Masquer l’icône de la barre d’état"

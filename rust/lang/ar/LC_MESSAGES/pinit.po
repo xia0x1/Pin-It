@@ -389,3 +389,19 @@ msgstr "هذه المفاتيح مستخدمة بالفعل من أجل “{}”
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "يستخدم تطبيق آخر {} بالفعل. اختر مفاتيح أخرى."
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "وميض الإطار عند التثبيت"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "اللون"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "السماكة"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "إخفاء أيقونة شريط المهام"
