@@ -6,11 +6,12 @@
 //! out, never covers the app, and lets clicks through. Windows reports every
 //! move of the pinned window's thread, and the frame follows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF,
+    BeginPaint, CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
+    InvalidateRect, SetWindowRgn, HBRUSH, HRGN, PAINTSTRUCT, RGN_DIFF,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -40,8 +41,47 @@ impl Drop for Frame {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Style {
+    color: [u8; 3],
+    width: i32,
+}
+
+impl Style {
+    const DEFAULT: Self = Self { color: ACCENT, width: 2 };
+}
+
 thread_local! {
     static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
+    static STYLE: Cell<Style> = const { Cell::new(Style::DEFAULT) };
+}
+
+/// Update the colour and logical thickness of all persistent borders.
+pub fn set_style(color: [u8; 3], width: i32) {
+    let next = Style { color, width: width.clamp(1, 12) };
+    let prev = STYLE.replace(next);
+    if prev == next {
+        return;
+    }
+    if prev.width != next.width {
+        refresh();
+    }
+    if prev.color != next.color {
+        FRAMES.with(|f| {
+            if let Ok(frames) = f.try_borrow() {
+                for frame in frames.iter() {
+                    unsafe {
+                        let _ = InvalidateRect(Some(frame.hwnd), None, false);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Whether `target` currently has a persistent border frame.
+pub fn has(target: Hwnd) -> bool {
+    FRAMES.with(|f| f.try_borrow().is_ok_and(|frames| frames.iter().any(|frame| frame.target == target)))
 }
 
 /// Draw a border around exactly these windows.
@@ -92,17 +132,31 @@ impl Frame {
     fn new(target: Hwnd) -> Option<Frame> {
         static CLASS: std::sync::Once = std::sync::Once::new();
         unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            unsafe {
+                match msg {
+                    WM_ERASEBKGND => LRESULT(1),
+                    WM_PAINT => {
+                        let mut ps = PAINTSTRUCT::default();
+                        let hdc = BeginPaint(hwnd, &mut ps);
+                        let [r, g, b] = STYLE.get().color.map(u32::from);
+                        let brush = CreateSolidBrush(COLORREF(r | g << 8 | b << 16));
+                        FillRect(hdc, &ps.rcPaint, brush);
+                        let _ = DeleteObject(brush.into());
+                        let _ = EndPaint(hwnd, &ps);
+                        LRESULT(0)
+                    }
+                    _ => DefWindowProcW(hwnd, msg, wp, lp),
+                }
+            }
         }
         unsafe {
             let instance = GetModuleHandleW(None).unwrap_or_default();
             CLASS.call_once(|| {
-                let [r, g, b] = ACCENT.map(u32::from);
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wndproc),
                     hInstance: instance.into(),
                     lpszClassName: w!("PinItBorder"),
-                    hbrBackground: CreateSolidBrush(COLORREF(r | g << 8 | b << 16)),
+                    hbrBackground: HBRUSH::default(),
                     ..Default::default()
                 };
                 RegisterClassW(&wc);
@@ -160,7 +214,7 @@ impl Frame {
             return hide();
         }
         let scale = unsafe { GetDpiForWindow(target) }.max(96) as f32 / 96.0;
-        let line = (2.0 * scale).round().max(2.0) as i32;
+        let line = (STYLE.get().width as f32 * scale).round().max(1.0) as i32;
         let (w, h) = (r.right - r.left + 2 * line, r.bottom - r.top + 2 * line);
         unsafe {
             if self.shape != (w, h, line) {

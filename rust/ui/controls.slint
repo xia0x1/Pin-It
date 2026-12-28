@@ -274,6 +274,7 @@ export component Slider {
     in property <int> minimum: 0;
     in property <int> maximum: 100;
     in property <int> step: 5;
+    in property <string> unit: "%";
     in property <string> label;
     in property <bool> reachable: true;
     callback changed(int);
@@ -282,7 +283,7 @@ export component Slider {
     height: 28px;   // all of it can be grabbed, not just the line
     accessible-role: slider;
     accessible-label: label;
-    accessible-value: value + "%";
+    accessible-value: value + unit;
     accessible-value-minimum: minimum;
     accessible-value-maximum: maximum;
     accessible-value-step: step;

@@ -375,3 +375,19 @@ msgstr "这些按键已用于“{}”。"
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr "{} 已被其他程序占用。请选择其他按键。"
+
+#: ui/app.slint
+msgid "Flash border when pinning"
+msgstr "置顶时闪烁边框"
+
+#: ui/app.slint
+msgid "Color"
+msgstr "颜色"
+
+#: ui/app.slint
+msgid "Thickness"
+msgstr "粗细"
+
+#: ui/app.slint
+msgid "Hide tray icon"
+msgstr "隐藏托盘图标"

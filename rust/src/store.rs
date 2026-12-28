@@ -12,11 +12,47 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub const DEFAULT_BORDER_COLOR: &str = "#c49464";
+pub const DEFAULT_BORDER_WIDTH: i32 = 2;
+pub const MIN_BORDER_WIDTH: i32 = 1;
+pub const MAX_BORDER_WIDTH: i32 = 12;
+
 fn yes() -> bool {
     true
 }
 fn opaque() -> i32 {
     255
+}
+fn default_border_color() -> String {
+    DEFAULT_BORDER_COLOR.into()
+}
+fn default_border_width() -> i32 {
+    DEFAULT_BORDER_WIDTH
+}
+
+/// Parse `#RRGGBB` or `RRGGBB` into `[r, g, b]`.
+pub fn parse_hex_color(s: &str) -> Option<[u8; 3]> {
+    let trimmed = s.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+pub fn format_hex_color(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+pub fn normalize_border_color(s: &str) -> String {
+    parse_hex_color(s).map(format_hex_color).unwrap_or_else(default_border_color)
+}
+
+pub fn clamp_border_width(w: i32) -> i32 {
+    w.clamp(MIN_BORDER_WIDTH, MAX_BORDER_WIDTH)
 }
 
 /// Windows reuses window handles and process ids, but not together with the
@@ -159,6 +195,18 @@ pub struct Settings {
     pub show_notifications: bool,
     /// Keep a thin border around every pinned window.
     pub show_border: bool,
+    /// Flash an outline around a window when pinning or unpinning it.
+    #[serde(default = "yes")]
+    pub border_flash: bool,
+    /// Border and outline colour as `#RRGGBB`.
+    #[serde(default = "default_border_color")]
+    pub border_color: String,
+    /// Border thickness in logical pixels at 96 DPI (1..=12).
+    #[serde(default = "default_border_width")]
+    pub border_width: i32,
+    /// Hide PinIt's notification-area icon.
+    #[serde(default)]
+    pub hide_tray_icon: bool,
     /// "en", "zh_CN"...; none follows the Windows display language.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -173,12 +221,26 @@ pub struct Settings {
     pub extra: Map<String, Value>,
 }
 
+impl Settings {
+    pub fn border_rgb(&self) -> [u8; 3] {
+        parse_hex_color(&self.border_color).unwrap_or(crate::flash::ACCENT)
+    }
+
+    pub fn clamped_border_width(&self) -> i32 {
+        clamp_border_width(self.border_width)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             enable_sound: true,
             show_notifications: false,
             show_border: true,
+            border_flash: true,
+            border_color: default_border_color(),
+            border_width: default_border_width(),
+            hide_tray_icon: false,
             language: None,
             window: None,
             has_seen_tray_notice: false,
@@ -500,5 +562,32 @@ mod tests {
         save_to(&dir, &State::default());
         assert!(read(&dir).unwrap().pins.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_border_and_tray_settings() {
+        let state: State = serde_json::from_str(r#"{"settings":{"show_border":true}}"#).unwrap();
+        assert!(state.settings.border_flash);
+        assert!(!state.settings.hide_tray_icon);
+        assert_eq!(state.settings.border_color, DEFAULT_BORDER_COLOR);
+        assert_eq!(state.settings.border_width, DEFAULT_BORDER_WIDTH);
+
+        assert_eq!(parse_hex_color("#0078D4"), Some([0x00, 0x78, 0xd4]));
+        assert_eq!(parse_hex_color(" ff66aa "), Some([0xff, 0x66, 0xaa]));
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#zzzzzz"), None);
+        assert_eq!(normalize_border_color("0078D4"), "#0078d4");
+        assert_eq!(normalize_border_color("bad"), DEFAULT_BORDER_COLOR);
+        assert_eq!(clamp_border_width(0), MIN_BORDER_WIDTH);
+        assert_eq!(clamp_border_width(99), MAX_BORDER_WIDTH);
+
+        let custom: State = serde_json::from_str(
+            r#"{"settings":{"border_flash":false,"hide_tray_icon":true,"border_color":"bad","border_width":99}}"#,
+        )
+        .unwrap();
+        assert!(!custom.settings.border_flash);
+        assert!(custom.settings.hide_tray_icon);
+        assert_eq!(custom.settings.border_rgb(), crate::flash::ACCENT);
+        assert_eq!(custom.settings.clamped_border_width(), MAX_BORDER_WIDTH);
     }
 }

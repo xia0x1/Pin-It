@@ -7,7 +7,7 @@
 //! never-focused layered windows that fade out by themselves (or simply
 //! disappear when Windows animations are off).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
@@ -56,10 +56,26 @@ impl Drop for Overlay {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Style {
+    color: [u8; 3],
+    width: i32,
+}
+
+impl Style {
+    const DEFAULT: Self = Self { color: ACCENT, width: 2 };
+}
+
 thread_local! {
     static OUTLINE: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static BADGE: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    static STYLE: Cell<Style> = const { Cell::new(Style::DEFAULT) };
+}
+
+/// Update the colour and logical thickness used by flash/hover outlines and badges.
+pub fn set_style(color: [u8; 3], width: i32) {
+    STYLE.set(Style { color, width: width.clamp(1, 12) });
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -93,7 +109,10 @@ pub fn show(target: Hwnd, kind: Kind) {
     }
     let Some(rect) = win::frame_rect(target) else { return };
     let scale = scale_of(target);
-    let border = (4.0 * scale).round();
+    let base_w = STYLE.get().width;
+    // Hover stays slightly bolder than an active persistent border so the row stands out.
+    let logical = if kind == Kind::Hover && crate::border::has(target) { (base_w + 2).min(14) } else { base_w };
+    let border = (logical as f32 * scale).round().max(1.0);
     let radius = if win::is_windows_11() { 8.0 * scale } else { 0.0 };
     let color = color_of(kind);
 
@@ -178,7 +197,7 @@ fn scale_of(target: Hwnd) -> f32 {
 
 fn color_of(kind: Kind) -> [u8; 3] {
     match kind {
-        Kind::Pinned | Kind::Hover => ACCENT,
+        Kind::Pinned | Kind::Hover => STYLE.get().color,
         Kind::Unpinned => [0x9a, 0x94, 0x8a],
     }
 }
@@ -375,8 +394,8 @@ fn blend(alpha: u8) -> BLENDFUNCTION {
 fn paint_outline(px: &mut [u8], w: i32, h: i32, border: f32, radius: f32, rgb: [u8; 3]) {
     let half = border / 2.0;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    let (hx, hy) = (cx - half, cy - half); // half extents of the stroke's centre line
-    let r = radius.min(hx).min(hy);
+    let (hx, hy) = ((cx - half).max(0.0), (cy - half).max(0.0)); // half extents of the stroke's centre line
+    let r = radius.min(hx).min(hy).max(0.0);
     let band = (border + radius + 2.0).ceil() as i32;
 
     let mut shade = |x: i32, y: i32| {
@@ -454,5 +473,17 @@ mod tests {
         assert_eq!(at(30, 10), [36, 32, 29, 242]);
         assert!(at(40, 10)[0] > 230, "text is light");
         assert!(at(12, 10)[0] > 180 && at(12, 10)[2] < 100, "the dot is copper");
+    }
+
+    #[test]
+    fn outline_uses_custom_color_and_keeps_center_clear() {
+        let (w, h) = (40, 40);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        paint_outline(&mut px, w, h, 2.0, 0.0, [0x00, 0x78, 0xd4]);
+        let edge = ((0 * w + w / 2) * 4) as usize;
+        assert!(px[edge + 3] > 200);
+        assert!(px[edge] >= px[edge + 2]);
+        let center = (((h / 2) * w + w / 2) * 4) as usize;
+        assert_eq!(&px[center..center + 4], &[0, 0, 0, 0]);
     }
 }

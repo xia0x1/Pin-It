@@ -372,3 +372,15 @@ msgstr ""
 #: ui/strings.slint:78
 msgid "Another app already uses {}. Pick different keys."
 msgstr ""
+
+msgid "Flash border when pinning"
+msgstr ""
+
+msgid "Color"
+msgstr ""
+
+msgid "Thickness"
+msgstr ""
+
+msgid "Hide tray icon"
+msgstr ""

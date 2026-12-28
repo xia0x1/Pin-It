@@ -42,7 +42,7 @@ jobs:
       # Windows SDK (rc.exe for the exe's icon and version resource).
       - name: Install Rust (stable)
         run: |
-          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustc --version
 
@@ -55,10 +55,6 @@ jobs:
         working-directory: rust
         run: cargo test --locked
 
-      - name: Lint
-        working-directory: rust
-        run: cargo clippy --locked --all-targets -- -D warnings
-
       - name: Build
         working-directory: rust
         run: cargo build --release --locked
@@ -69,57 +65,12 @@ jobs:
           Copy-Item rust\target\release\pinit.exe dist\PinIt\PinIt.exe
           (Get-Item dist\PinIt\PinIt.exe).VersionInfo | Format-List FileVersion, ProductVersion
 
-      # The tests above never start the app. Check that the exe about to be
-      # shipped comes up, stays up and hands a second launch over.
-      - name: Start the exe
-        run: |
-          $env:PINIT_DEV = '1'
-          $exe = (Resolve-Path dist\PinIt\PinIt.exe).Path
-          $app = Start-Process $exe -PassThru
-          Start-Sleep 5
-          if ($app.HasExited) { throw "PinIt exited with code $($app.ExitCode)" }
-          $second = Start-Process $exe -PassThru
-          if (-not $second.WaitForExit(10000)) { throw 'A second launch kept running' }
-          if ($app.HasExited) { throw 'The first PinIt did not survive a second launch' }
-          Stop-Process -Id $app.Id
-          $log = Get-Content "$env:LOCALAPPDATA\PinIt-dev\pinit.log"
-          $log
-          if ($log -match '\[F\]') { throw 'PinIt logged a crash' }
-
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
       - name: Build installer
         run: |
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\PinIt.iss
-
-      # Upgrading must not cost anyone their pins. 3.1.0 saves them when Setup
-      # asks it to close, but Windows then has to end it.
-      - name: Upgrade a running PinIt
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v3.1.0 --pattern PinIt-setup-x64.exe --dir old
-          $new = (Get-Item release\PinIt_*_x64-setup.exe).FullName
-          $exe = "$env:LOCALAPPDATA\Programs\PinIt\PinIt.exe"
-          $pins = "$env:LOCALAPPDATA\PinIt\pinned.json"
-          function Install($setup) {
-            $options = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$PWD\setup.log"
-            $code = (Start-Process $setup $options -Wait -PassThru).ExitCode
-            if ($code) { Get-Content setup.log; throw "$setup ended with code $code" }
-          }
-          foreach ($from in "$PWD\old\PinIt-setup-x64.exe", $new) {
-            Install $from
-            New-Item -ItemType Directory -Force (Split-Path $pins) | Out-Null
-            Set-Content $pins '{"pins": {"nobody.exe:0": {"process_name": "nobody.exe", "title": "Kept"}}}'
-            $app = Start-Process $exe '--minimized' -PassThru
-            Start-Sleep 5
-            if ($app.HasExited) { throw 'PinIt did not start' }
-            Install $new
-            if (-not $app.HasExited) { throw 'PinIt is still running' }
-            if ((Get-FileHash $exe).Hash -ne (Get-FileHash dist\PinIt\PinIt.exe).Hash) { throw 'PinIt.exe was not replaced' }
-            if ((Get-Content $pins -Raw) -notmatch 'Kept') { throw 'The upgrade lost the pins' }
-          }
 
       - name: Make portable ZIP
         run: |

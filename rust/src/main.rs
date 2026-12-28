@@ -174,6 +174,7 @@ fn main() {
         ui.set_version(env!("CARGO_PKG_VERSION").into());
         ui.set_language_names(key_model(lang::CHOICES.iter().map(|c| c.1.to_string()).collect()));
         a.show_settings();
+        a.apply_border_style();
     }
     autostart::repair();
 
@@ -181,7 +182,7 @@ fn main() {
         let app = app.clone();
         host::create(move |event| on_host_event(&app, event));
     }
-    host::add_tray("PinIt");
+    host::add_tray("PinIt", !app.borrow().state.settings.hide_tray_icon);
 
     let shortcuts = app.borrow().state.settings.shortcuts.clone();
     let failed = apply_shortcuts(&shortcuts);
@@ -271,10 +272,26 @@ fn connect_ui(ui: &AppWindow, app: &Shared) {
     on!(on_unpin_all() => |a: &mut App| a.unpin_all());
     on!(on_toast_action() => |a: &mut App| a.undo());
     on!(on_setting_changed(name, on) => |a: &mut App| a.change_setting(name.as_str(), on));
+    on!(on_outline_color_picked(hex) => |a: &mut App| a.apply_border_color(hex.as_str(), true, true));
+    on!(on_outline_color_edited(hex) => |a: &mut App| {
+        if store::parse_hex_color(hex.as_str()).is_some() {
+            a.apply_border_color(hex.as_str(), false, false);
+        }
+    });
+    on!(on_outline_color_committed(hex) => |a: &mut App| {
+        if store::parse_hex_color(hex.as_str()).is_some() {
+            a.apply_border_color(hex.as_str(), true, true);
+        } else {
+            a.show_settings();
+        }
+    });
+    on!(on_outline_width_changed(width) => |a: &mut App| a.change_border_width(width));
+    on!(on_quit_app() => |a: &mut App| a.quit_app());
     on!(on_answer_restart(yes) => |a: &mut App| a.answer_restart(yes));
     on!(on_choose_language(i) => |a: &mut App| a.choose_language(i));
     on!(on_open_settings() => |a: &mut App| {
         // It can be changed outside PinIt, in Task Manager for one.
+        a.show_settings();
         if let Some(ui) = a.ui() {
             ui.set_autostart(autostart::is_enabled());
             ui.set_settings_open(true);
@@ -390,13 +407,7 @@ fn tray_menu(app: &Shared, x: i32, y: i32) {
             a.open_picker(None);
         }
         MENU_UNPIN_ALL => a.unpin_all(),
-        MENU_QUIT => {
-            let (live, waiting) = (a.pins.pinned().len(), a.pins.pending().len());
-            logfile::info!("Manual quit: restored {live} window(s), forgot {} pin(s)", live + waiting);
-            a.remember_placement();
-            a.shut_down();
-            let _ = slint::quit_event_loop();
-        }
+        MENU_QUIT => a.quit_app(),
         id if id >= MENU_PINNED => {
             if let Some(&hwnd) = pinned.get((id - MENU_PINNED) as usize) {
                 a.toggle(hwnd, true);
@@ -591,11 +602,55 @@ impl App {
     fn show_settings(&self) {
         let Some(ui) = self.ui() else { return };
         let settings = &self.state.settings;
+        let hex = store::normalize_border_color(&settings.border_color);
+        let [r, g, b] = settings.border_rgb();
         ui.set_sound(settings.enable_sound);
         ui.set_notifications(settings.show_notifications);
         ui.set_border(settings.show_border);
+        ui.set_border_flash(settings.border_flash);
+        ui.set_hide_tray(settings.hide_tray_icon);
+        ui.set_outline_color(slint::Color::from_rgb_u8(r, g, b));
+        ui.set_outline_color_value(hex.as_str().into());
+        ui.set_outline_color_hex(hex.into());
+        ui.set_outline_width(settings.clamped_border_width());
         let chosen = settings.language.as_deref();
         ui.set_language(lang::CHOICES.iter().position(|c| Some(c.0) == chosen).map_or(-1, |i| i as i32));
+    }
+
+    fn apply_border_style(&self) {
+        let rgb = self.state.settings.border_rgb();
+        let width = self.state.settings.clamped_border_width();
+        border::set_style(rgb, width);
+        flash::set_style(rgb, width);
+    }
+
+    fn apply_border_color(&mut self, raw: &str, update_text: bool, save_immediately: bool) {
+        let Some(rgb) = store::parse_hex_color(raw) else { return };
+        let hex = store::format_hex_color(rgb);
+        self.state.settings.border_color = hex.clone();
+        if let Some(ui) = self.ui() {
+            ui.set_outline_color(slint::Color::from_rgb_u8(rgb[0], rgb[1], rgb[2]));
+            ui.set_outline_color_value(hex.as_str().into());
+            if update_text {
+                ui.set_outline_color_hex(hex.into());
+            }
+        }
+        self.apply_border_style();
+        if save_immediately {
+            self.save_now();
+        } else {
+            self.save_soon();
+        }
+    }
+
+    fn change_border_width(&mut self, width: i32) {
+        let clamped = store::clamp_border_width(width);
+        self.state.settings.border_width = clamped;
+        if let Some(ui) = self.ui() {
+            ui.set_outline_width(clamped);
+        }
+        self.apply_border_style();
+        self.save_soon();
     }
 
     /// pinned.json was in use when PinIt started. Once it can be read, go on
@@ -611,6 +666,8 @@ impl App {
             apply_language(&ui, self.state.settings.language.as_deref());
         }
         self.show_settings();
+        self.apply_border_style();
+        host::set_tray_visible(!self.state.settings.hide_tray_icon);
         self.register_shortcuts();
         self.pins_changed();
     }
@@ -656,7 +713,7 @@ impl App {
     fn window_closed(&mut self) {
         self.remember_placement();
         self.put_away();
-        if !self.state.settings.has_seen_tray_notice {
+        if !self.state.settings.has_seen_tray_notice && !self.state.settings.hide_tray_icon {
             self.state.settings.has_seen_tray_notice = true;
             let (title, body) = self.tr(|t| (t.invoke_still_running_title(), t.invoke_still_running_body()));
             host::notify(&title, &body);
@@ -745,6 +802,14 @@ impl App {
         host::remove_tray();
     }
 
+    fn quit_app(&mut self) {
+        let (live, waiting) = (self.pins.pinned().len(), self.pins.pending().len());
+        logfile::info!("Manual quit: restored {live} window(s), forgot {} pin(s)", live + waiting);
+        self.remember_placement();
+        self.shut_down();
+        let _ = slint::quit_event_loop();
+    }
+
     fn is_looking(&self) -> bool {
         self.visible && self.main_hwnd() == Some(win::foreground_window())
     }
@@ -820,7 +885,9 @@ impl App {
     fn announce(&mut self, hwnd: Hwnd, title: &str, removed: Option<Removed>, from_hotkey: bool) {
         let pinned = removed.is_none();
         let kind = if pinned { flash::Kind::Pinned } else { flash::Kind::Unpinned };
-        flash::show(hwnd, kind);
+        if self.state.settings.border_flash {
+            flash::show(hwnd, kind);
+        }
         if pinned && self.state.settings.enable_sound {
             win::play_pin_sound();
         }
@@ -894,6 +961,11 @@ impl App {
                 self.state.settings.show_border = on;
                 self.update_borders();
             }
+            "border_flash" => self.state.settings.border_flash = on,
+            "hide_tray" => {
+                self.state.settings.hide_tray_icon = on;
+                host::set_tray_visible(!on);
+            }
             "autostart" => {
                 if !autostart::set_enabled(on) {
                     let text = self.tr(|t| t.invoke_autostart_failed());
@@ -934,7 +1006,9 @@ impl App {
     fn reenforce(&mut self) {
         let r = self.pins.reenforce();
         for &hwnd in &r.restored {
-            flash::show(hwnd, flash::Kind::Pinned);
+            if self.state.settings.border_flash {
+                flash::show(hwnd, flash::Kind::Pinned);
+            }
             flash::badge(hwnd, flash::Kind::Pinned, &self.tr(|t| t.invoke_pinned("".into())));
         }
         if r.list_changed {
